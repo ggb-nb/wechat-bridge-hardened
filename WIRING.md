@@ -65,7 +65,7 @@ python3 verify_hardening.py /path/to/bridge --data-dir /path/to/data
       成语接龙、猜谜、每日一句、健康小贴士、每日单词、歌单推荐等是
       普通聊天，非主人也能用；其中 lookup 类（天气/查词/翻译/查梗/
       历史上的今天/新闻/穿衣）只返回 {"kind": "lookup", ...}，worker
-      必须真的去联网查，查不到就说查不到，绝不编数据。学习打卡、
+      必须真的去联网查，查不到就说查不到，绝不编数据。打卡、
       生日提醒、提醒、倒数日是仅主人的：handle_fun_command 里
       sender_role != "owner" 时返回 {"kind": "refused"}，不透露任何
       主人资料。提醒的完整接线见 §1b；猜数字务必传真实 sender_id
@@ -74,9 +74,7 @@ python3 verify_hardening.py /path/to/bridge --data-dir /path/to/data
       问到时回，绝不主动推。
   → 若是快捷指令：handle_quick_command(text, data_dir, sender_role=role)
       （带参数也按首词分发；非主人一律固定拒绝）
-  → 若是一般聊天：先调 features.is_identity_question(用户原文)，问
-      “你是不是 AI”就直接回 IDENTITY_ANSWER，不要编假身份（D-20）；
-      否则 Muse 生成回复 → humanize_reply(回复) 分段；返回 [] 表示
+  → 若是一般聊天：生成回复 → humanize_reply(回复) 分段；返回 [] 表示
       生成失败，什么都不发、记日志，不要发“收到”假装收到（D-03）
   → 收到语音 / 视频时：调 features.media_reply_for_inbound(item_type)
       回现成诚实回复；不要把 .silk 发给 Muse 当文字读（D-19）。
@@ -100,7 +98,7 @@ python3 verify_hardening.py /path/to/bridge --data-dir /path/to/data
 ```
 
 **禁止的捷径**：不要信任上游 AGENTS.md 的“被唤醒的批次就是主人”
-那句话。姐姐/同学在 owner.json 里时，那句话是假的。
+那句话。其他用户在 owner.json 里时，那句话是假的。
 
 ## 1b. 待办提醒的轮询接线（第 5 批）
 

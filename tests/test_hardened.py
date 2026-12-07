@@ -24,7 +24,7 @@ class TestRoles(unittest.TestCase):
         self.assertEqual(ac.classify_sender("owner1", "owner1"), "owner")
 
     def test_privileged_denied_for_other(self):
-        reply, needs = ac.handle_for_role("学习通进度", "other")
+        reply, needs = ac.handle_for_role("查进度", "other")
         self.assertEqual(reply, ac.REFUSAL)
         self.assertTrue(needs)
 
@@ -49,8 +49,8 @@ class TestRoles(unittest.TestCase):
 
     def test_approval_persists(self):
         with tempfile.TemporaryDirectory() as d:
-            r1 = ac.record_approval(d, "sister", "学习通进度")
-            r2 = ac.record_approval(d, "sister", "学习通进度")
+            r1 = ac.record_approval(d, "user-b", "查进度")
+            r2 = ac.record_approval(d, "user-b", "查进度")
             self.assertEqual(r1.request_id, r2.request_id)  # deduped
             self.assertTrue(ac.decide_approval(d, r1.request_id, True))
 
@@ -81,9 +81,10 @@ class TestB7Fixes(unittest.TestCase):
         out = features.humanize_reply("你是不是AI做的PPT？这个PPT有十页，内容是职业规划。")
         self.assertIn("十页", "".join(out))
 
-    def test_humanize_short_identity_question(self):
+    def test_humanize_keeps_identity_question_verbatim(self):
+        # No identity answer is shipped: the text is split, not replaced.
         self.assertEqual(features.humanize_reply("你是不是AI？"),
-                         [features.IDENTITY_ANSWER])
+                         ["你是不是AI？"])
 
     def test_digest_queue_consume_clears(self):
         # B7-07: consume empties the queue so the next digest is fresh.
@@ -162,9 +163,9 @@ class TestCFixes(unittest.TestCase):
     """Tests for the C-group (privacy & permissions) 7th-section fixes."""
 
     def test_privileged_with_args_blocked(self):
-        # C-06: "天气 南宁" / "帮我订阅" must not slip past exact-match.
-        for text in ("天气 南宁", "提醒我 明天8点 背单词", "帮我订阅",
-                     "订阅一下", "安装更新吧", "查作业"):
+        # C-06: "天气 北京" / "帮我订阅" must not slip past exact-match.
+        for text in ("天气 北京", "提醒我 明天8点 开会", "帮我订阅",
+                     "订阅一下", "安装更新吧", "查任务"):
             reply, needs = ac.handle_for_role(text, "other")
             self.assertEqual(reply, ac.REFUSAL, text)
             self.assertTrue(needs)
@@ -181,8 +182,8 @@ class TestCFixes(unittest.TestCase):
         # the window check is what stops it becoming a subscription.
         self.assertIsNone(ac.handle_for_role("好", "other")[0])
         with tempfile.TemporaryDirectory() as d:
-            self.assertFalse(ac.subscribe_ask_active(d, "sister"))
-            self.assertFalse(ac.update_offer_active(d, "sister"))
+            self.assertFalse(ac.subscribe_ask_active(d, "user-b"))
+            self.assertFalse(ac.update_offer_active(d, "user-b"))
 
     def test_subscribe_window_is_owner_only(self):
         # C-07: a window opened for the owner never authorises a sister.
@@ -192,35 +193,35 @@ class TestCFixes(unittest.TestCase):
                 _j.dump({"owner_id": "owner1",
                          "asked_at": int(__import__("time").time())}, f)
             self.assertTrue(ac.subscribe_ask_active(d, "owner1"))
-            self.assertFalse(ac.subscribe_ask_active(d, "sister"))
+            self.assertFalse(ac.subscribe_ask_active(d, "user-b"))
 
     def test_decide_approval_expired(self):
         # C-01: an approval decided after its 24h expiry must not apply.
         with tempfile.TemporaryDirectory() as d:
-            r = ac.record_approval(d, "sister", "学习通进度")
+            r = ac.record_approval(d, "user-b", "查进度")
             p = os.path.join(d, "approval_requests.json")
             import json as _j
             reqs = _j.loads(open(p, encoding="utf-8").read())
             reqs[0]["expires_at"] = int(__import__("time").time()) - 10
             open(p, "w").write(_j.dumps(reqs))
             self.assertFalse(ac.decide_approval(d, r.request_id, True))
-            self.assertFalse(ac.is_approved(d, "sister", "学习通进度"))
+            self.assertFalse(ac.is_approved(d, "user-b", "查进度"))
 
     def test_is_approved_roundtrip(self):
         # C-01: the read side of approval.
         with tempfile.TemporaryDirectory() as d:
-            r = ac.record_approval(d, "sister", "学习通进度")
-            self.assertFalse(ac.is_approved(d, "sister", "学习通进度"))
+            r = ac.record_approval(d, "user-b", "查进度")
+            self.assertFalse(ac.is_approved(d, "user-b", "查进度"))
             self.assertTrue(ac.decide_approval(d, r.request_id, True))
-            self.assertTrue(ac.is_approved(d, "sister", "学习通进度"))
-            self.assertFalse(ac.is_approved(d, "sister", "查作业"))
+            self.assertTrue(ac.is_approved(d, "user-b", "查进度"))
+            self.assertFalse(ac.is_approved(d, "user-b", "查任务"))
 
     def test_record_approval_corrupt_not_wiped(self):
         # C-03: a corrupt file must raise, not silently erase the queue.
         with tempfile.TemporaryDirectory() as d:
             open(os.path.join(d, "approval_requests.json"), "w").write("{broken")
             with self.assertRaises(RuntimeError):
-                ac.record_approval(d, "sister", "学习通进度")
+                ac.record_approval(d, "user-b", "查进度")
 
     def test_load_primary_owner_id_ambiguous(self):
         # C-11: two distinct ids in owner.json => fail closed ("").
@@ -228,7 +229,7 @@ class TestCFixes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "owner.json"), "w") as f:
                 _j.dump({"owner_id": "owner1",
-                         "owner_ids": ["owner1", "sister"]}, f)
+                         "owner_ids": ["owner1", "user-b"]}, f)
             self.assertEqual(ac.load_primary_owner_id(d), "")
             with open(os.path.join(d, "owner.json"), "w") as f:
                 _j.dump({"owner_id": "owner1", "owner_ids": ["owner1"]}, f)
@@ -239,24 +240,24 @@ class TestCFixes(unittest.TestCase):
         import json as _j
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "version_notify.json"), "w") as f:
-                _j.dump({"subscribed": ["owner1", "sister"],
-                         "notified": {"sister": "v1.3.2"}}, f)
+                _j.dump({"subscribed": ["owner1", "user-b"],
+                         "notified": {"user-b": "v1.3.2"}}, f)
             with open(os.path.join(d, "contacts.json"), "w") as f:
-                _j.dump({"sister": {"context_token": "tok",
+                _j.dump({"user-b": {"context_token": "tok",
                                     "updated_at": 1}}, f)
-            r = ac.record_approval(d, "sister", "学习通进度")
+            r = ac.record_approval(d, "user-b", "查进度")
             ac.decide_approval(d, r.request_id, True)
-            rep = ac.revoke_sender(d, "sister")
+            rep = ac.revoke_sender(d, "user-b")
             self.assertEqual(rep["unsubscribed"], 1)
             self.assertTrue(rep["contact_token_removed"])
             self.assertEqual(rep["approvals_revoked"], 1)
-            self.assertFalse(ac.is_approved(d, "sister", "学习通进度"))
+            self.assertFalse(ac.is_approved(d, "user-b", "查进度"))
 
     def test_require_push_to_owner_raises(self):
         # C-18: a wrong proactive recipient raises instead of a
         # bool a caller might ignore.
         with self.assertRaises(ValueError):
-            ac.require_push_to_owner("sister", "owner1", "proactive-image")
+            ac.require_push_to_owner("user-b", "owner1", "proactive-image")
         ac.require_push_to_owner("owner1", "owner1")
 
     def test_redact_landline_and_wxid(self):
@@ -275,24 +276,24 @@ class TestCFixes(unittest.TestCase):
             self.assertFalse(ac.RateLimiter(data_dir=d).allow("s1", "other"))
 
     def test_quick_command_with_args(self):
-        # C-06 (features side): "天气 南宁" dispatches, non-owner refused.
-        self.assertEqual(features.handle_quick_command("天气 南宁", sender_role="other"),
+        # C-06 (features side): "天气 北京" dispatches, non-owner refused.
+        self.assertEqual(features.handle_quick_command("天气 北京", sender_role="other"),
                          ac.REFUSAL)
         self.assertIn("还没接通",
-                      features.handle_quick_command("天气 南宁", sender_role="owner"))
+                      features.handle_quick_command("天气 北京", sender_role="owner"))
 
     def test_todo_stale_date_refused(self):
         # C-09: a todo file without today's date is not returned.
         import datetime as _dt
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "todo_today.txt"), "w", encoding="utf-8") as f:
-                f.write("2026年11月01日\n背单词\n")
+                f.write("2026年11月01日\n开会\n")
             out = features.handle_quick_command("今日待办", data_dir=d, sender_role="owner")
             self.assertIn("不是今天的", out)
             today = _dt.datetime.now(features.TZ).strftime("%m月%d日")
             with open(os.path.join(d, "todo_today.txt"), "w", encoding="utf-8") as f:
-                f.write(f"{today}\n背单词\n")
-            self.assertIn("背单词",
+                f.write(f"{today}\n开会\n")
+            self.assertIn("开会",
                           features.handle_quick_command("今日待办", data_dir=d, sender_role="owner"))
 
     def test_drain_digest_queue_filters(self):
@@ -303,7 +304,7 @@ class TestCFixes(unittest.TestCase):
             features.is_dnd_now = lambda now=None: True
             try:
                 self.assertTrue(features.queue_for_digest("主人夜里消息", q, "o1"))
-                self.assertFalse(features.queue_for_digest("姐姐夜里消息", q, "sis", role="other"))
+                self.assertFalse(features.queue_for_digest("其他用户夜里消息", q, "user-b", role="other"))
             finally:
                 features.is_dnd_now = real_dnd
             self.assertEqual(features.drain_digest_queue(q, "o1"), ["主人夜里消息"])
@@ -317,7 +318,7 @@ class TestCFixes(unittest.TestCase):
             ac.record_pending_binding(d, "B-1", "o1")
             ac.confirm_binding(d, "B-1", "o1")
             self.assertTrue(ac.is_binding_confirmed(d, "B-1", "o1"))
-            self.assertFalse(ac.is_binding_confirmed(d, "B-1", "sister"))
+            self.assertFalse(ac.is_binding_confirmed(d, "B-1", "user-b"))
 
 
 class TestEMaintainability(unittest.TestCase):
@@ -480,10 +481,10 @@ class TestEMaintainability(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             today = _dt.datetime.now(features.TZ).strftime("%m月%d日")
             with open(os.path.join(d, "todo_today.txt"), "w", encoding="utf-8") as f:
-                f.write(f"{today}\n背单词\n")
+                f.write(f"{today}\n开会\n")
             with mock.patch.dict(os.environ, {"ILINK_DATA_DIR": d}):
                 out = features.handle_quick_command("今日待办", sender_role="owner")
-            self.assertIn("背单词", out)
+            self.assertIn("开会", out)
 
     def test_privileged_command_descriptions_say_unconnected(self):
         # E-27: help must not list 订阅/取消订阅/安装更新 as if they
@@ -518,19 +519,20 @@ class TestDFixes(unittest.TestCase):
         # D-01: a long Chinese paragraph with no spaces after 。 used
         # to come back as one bubble; now it splits, content intact.
         text = ("今天天气不错适合出门散步。记得带伞明天可能有雨。"
-                "晚上早点睡觉不要熬夜。明天早上七点半起床背单词。"
+                "晚上早点睡觉不要熬夜。明天早上七点半起床开会。"
                 "中午吃完饭休息半小时。下午去图书馆看书学习。")
         out = features.humanize_reply(text)
         self.assertGreaterEqual(len(out), 2)
         self.assertEqual("".join(out), text)
         self.assertTrue(all(len(b) <= 300 for b in out))
 
-    def test_humanize_drops_banned_own_sentence(self):
-        # D-02: a banned phrase that is its own sentence is dropped
-        # without leaving an orphan "。" behind.
+    def test_humanize_keeps_sentences_verbatim(self):
+        # Splitting only: every sentence is kept verbatim, no wording
+        # is removed; punctuation-only parts are dropped, never leaving
+        # an orphan "。" behind.
         out = features.humanize_reply("这道题要看条件。希望对你有帮助。明天继续。")
         joined = "".join(out)
-        self.assertNotIn("希望对你有帮助", joined)
+        self.assertIn("希望对你有帮助", joined)
         self.assertNotIn("。。", joined)
         self.assertIn("明天继续", joined)
 
@@ -552,11 +554,8 @@ class TestDFixes(unittest.TestCase):
         self.assertIn("3.14", joined)
         self.assertIn("e.g. 这样", joined)
 
-    def test_is_identity_question(self):
-        # D-20: the check runs on the USER's text, before generation.
-        self.assertTrue(features.is_identity_question("你是不是AI？"))
-        self.assertTrue(features.is_identity_question("你是真人吗"))
-        self.assertFalse(features.is_identity_question("今天天气怎么样"))
+    def test_bubble_cap_constant(self):
+        self.assertEqual(features.MAX_BUBBLE_CHARS, 300)
 
     def test_media_helpers(self):
         # D-19: ready-made honest replies for voice/video; voice never sent.
@@ -575,7 +574,7 @@ class TestDFixes(unittest.TestCase):
         reply, needs = ac.handle_for_role("他电话多少", "other")
         self.assertEqual(reply, ac.REFUSAL)
         self.assertFalse(needs)
-        reply, needs = ac.handle_for_role("学习通进度", "other")
+        reply, needs = ac.handle_for_role("查进度", "other")
         self.assertEqual(reply, ac.REFUSAL)
         self.assertTrue(needs)
 
@@ -667,12 +666,12 @@ class TestDFixes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             sec = os.path.join(d, "sections.json")
             with open(sec, "w", encoding="utf-8") as f:
-                _j.dump({"学习": "背单词", "生活": "买菜"}, f)
+                _j.dump({"学习": "开会", "生活": "买菜"}, f)
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = features.main(["--digest", sec])
             self.assertEqual(rc, 0)
-            self.assertIn("背单词", buf.getvalue())
+            self.assertIn("开会", buf.getvalue())
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = features.main(["--digest", os.path.join(d, "nope.json")])
@@ -682,7 +681,7 @@ class TestDFixes(unittest.TestCase):
     def test_append_correction_owner_only(self):
         # D-26: only the owner's corrections are recorded, at 0600.
         with tempfile.TemporaryDirectory() as d:
-            self.assertFalse(ac.append_correction(d, "sis", "你说错了", role="other"))
+            self.assertFalse(ac.append_correction(d, "user-b", "你说错了", role="other"))
             self.assertFalse(os.path.exists(os.path.join(d, "corrections.md")))
             self.assertTrue(ac.append_correction(d, "o1", "昨天说的日期错了"))
             p = os.path.join(d, "corrections.md")
@@ -867,7 +866,7 @@ class TestRound8Fixes(unittest.TestCase):
 
     def test_canonical_command(self):
         self.assertEqual(ac.canonical_command("帮我订阅一下"), "订阅")
-        self.assertEqual(ac.canonical_command("天气 南宁"), "天气")
+        self.assertEqual(ac.canonical_command("天气 北京"), "天气")
         self.assertEqual(ac.canonical_command("订阅"), "订阅")
 
     def test_approval_ids_are_random(self):
@@ -877,28 +876,28 @@ class TestRound8Fixes(unittest.TestCase):
 
     def test_approval_is_one_time(self):
         with tempfile.TemporaryDirectory() as d:
-            req = ac.record_approval(d, "sister", "订阅")
+            req = ac.record_approval(d, "user-b", "订阅")
             self.assertTrue(ac.decide_approval(d, req.request_id, True))
-            self.assertTrue(ac.is_approved(d, "sister", "订阅"))
-            self.assertTrue(ac.consume_approval(d, "sister", "订阅"))
-            self.assertFalse(ac.is_approved(d, "sister", "订阅"))
+            self.assertTrue(ac.is_approved(d, "user-b", "订阅"))
+            self.assertTrue(ac.consume_approval(d, "user-b", "订阅"))
+            self.assertFalse(ac.is_approved(d, "user-b", "订阅"))
 
-    def test_identity_question_long_message_not_swallowed(self):
-        self.assertFalse(features.is_identity_question("你是不是 AI 做的 PPT？这个 PPT 有十页，第三页要改一下"))
-        self.assertTrue(features.is_identity_question("你是 AI 吗"))
+    def test_long_message_not_swallowed(self):
+        text = "你是不是 AI 做的 PPT？这个 PPT 有十页，第三页要改一下"
+        self.assertIn("十页", "".join(features.humanize_reply(text)))
 
     def test_todo_marks_include_today_word(self):
         import datetime as _dt
         with tempfile.TemporaryDirectory() as d:
-            open(os.path.join(d, "todo_today.txt"), "w", encoding="utf-8").write("今天\n背单词")
+            open(os.path.join(d, "todo_today.txt"), "w", encoding="utf-8").write("今天\n开会")
             out = features.handle_quick_command("今日待办", data_dir=d, sender_role="owner")
-            self.assertIn("背单词", out)
+            self.assertIn("开会", out)
 
     def test_digest_sections_stale_rejected(self):
         import time as _time
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "s.json")
-            open(p, "w", encoding="utf-8").write('{"学习": "背单词"}')
+            open(p, "w", encoding="utf-8").write('{"学习": "开会"}')
             old = _time.time() - 40 * 3600
             os.utime(p, (old, old))
             with self.assertRaises(RuntimeError):
@@ -906,7 +905,7 @@ class TestRound8Fixes(unittest.TestCase):
 
     def test_build_digest_utc_now_converted_to_shanghai(self):
         import datetime as _dt
-        out = features.build_digest({"学习": "背单词"}, "owner", [],
+        out = features.build_digest({"学习": "开会"}, "owner", [],
                                     now=_dt.datetime(2026, 12, 7, 15, 0, tzinfo=_dt.timezone.utc))
         self.assertIn("晚上好", out)  # 15:00 UTC = 23:00 Shanghai (F1-13/D2-22)
 
@@ -914,7 +913,7 @@ class TestRound8Fixes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             missing = os.path.join(d, "newdata")
             rl = ac.RateLimiter(data_dir=missing)
-            self.assertTrue(rl.allow("sister", "other"))  # R4h regression
+            self.assertTrue(rl.allow("user-b", "other"))  # R4h regression
 
     def test_save_empty_session_refused(self):
         src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -1140,7 +1139,7 @@ class TestRound9PriorityFixes(unittest.TestCase):
         parts = features.humanize_reply(code)
         self.assertTrue(len(parts) > 1)
         for p in parts:
-            self.assertLessEqual(len(p), features.HUMAN_CHAT_STYLE["max_bubble_chars"])
+            self.assertLessEqual(len(p), features.MAX_BUBBLE_CHARS)
             self.assertTrue(p.startswith("```"))
             self.assertTrue(p.rstrip().endswith("```"))
         joined = "\n".join(p.replace("```python", "```").replace("```", "") for p in parts)
@@ -1534,7 +1533,7 @@ class TestBatch2IdiomRiddleHealth(unittest.TestCase):
 
 
 class TestBatch3CheckinWordHistoryNews(unittest.TestCase):
-    """持续开发第 3 批：学习打卡 / 每日单词 / 历史上的今天 / 新闻。"""
+    """持续开发第 3 批：打卡 / 每日单词 / 历史上的今天 / 新闻。"""
 
     def test_daily_word_same_day(self):
         import features as f
@@ -1548,7 +1547,7 @@ class TestBatch3CheckinWordHistoryNews(unittest.TestCase):
         import datetime as dt
         import tempfile
         # 非主人一律拒绝，不透露任何打卡信息
-        r = f.handle_fun_command("学习打卡", sender_role="other")
+        r = f.handle_fun_command("打卡", sender_role="other")
         self.assertEqual(r["kind"], "refused")
         with tempfile.TemporaryDirectory() as d:
             d1 = dt.date(2026, 12, 5)
@@ -1561,7 +1560,7 @@ class TestBatch3CheckinWordHistoryNews(unittest.TestCase):
             # 断一天再打，连续天数重算
             d5 = dt.date(2026, 12, 9)
             self.assertEqual(f.record_study_checkin(d, d5), (1, False))
-            r = f.handle_fun_command("学习打卡", sender_role="owner",
+            r = f.handle_fun_command("打卡", sender_role="owner",
                                      data_dir=d)
             self.assertEqual(r["kind"], "study_checkin")
             self.assertGreaterEqual(r["streak"], 1)
@@ -1599,9 +1598,9 @@ class TestBatch4SongBirthdayClothing(unittest.TestCase):
             self.assertEqual(f.birthdays_today(d), [])
             import json, os
             with open(os.path.join(d, "birthdays.json"), "w", encoding="utf-8") as fh:
-                json.dump({"姐姐": "12-07", "同学": "01-01"}, fh, ensure_ascii=False)
+                json.dump({"朋友甲": "12-07", "朋友乙": "01-01"}, fh, ensure_ascii=False)
             import datetime as dt
-            self.assertEqual(f.birthdays_today(d, dt.datetime(2026, 12, 7)), ["姐姐"])
+            self.assertEqual(f.birthdays_today(d, dt.datetime(2026, 12, 7)), ["朋友甲"])
             self.assertEqual(f.birthdays_today(d, dt.datetime(2026, 12, 8)), [])
             r = f.handle_fun_command("生日提醒", sender_role="owner", data_dir=d)
             self.assertEqual(r["kind"], "birthdays_today")
@@ -1610,7 +1609,7 @@ class TestBatch4SongBirthdayClothing(unittest.TestCase):
         import features as f
         c = f.handle_fun_command("穿衣")
         self.assertEqual((c["kind"], c["type"], c["city"]),
-                         ("lookup", "weather_clothing", "南宁"))
+                         ("lookup", "weather_clothing", "北京"))
 
 
 class TestBatch5Reminders(unittest.TestCase):
@@ -1622,8 +1621,8 @@ class TestBatch5Reminders(unittest.TestCase):
         now = dt.datetime(2026, 12, 7, 9, 0, tzinfo=f.TZ)
         due, text = f.parse_reminder_time("30分钟后 喝水", now)
         self.assertEqual((due.hour, due.minute, text), (9, 30, "喝水"))
-        due, text = f.parse_reminder_time("明天8点 背单词", now)
-        self.assertEqual((due.day, due.hour, text), (8, 8, "背单词"))
+        due, text = f.parse_reminder_time("明天8点 开会", now)
+        self.assertEqual((due.day, due.hour, text), (8, 8, "开会"))
         due, text = f.parse_reminder_time("2026-12-08 08:00 开会", now)
         self.assertEqual((due.day, due.hour, text), (8, 8, "开会"))
         # 8 点已过（现在 9 点），只写几点算明天 8 点
@@ -1641,15 +1640,15 @@ class TestBatch5Reminders(unittest.TestCase):
         import features as f
         import datetime as dt
         import tempfile
-        self.assertEqual(f.handle_fun_command("提醒我 明天8点 背单词",
+        self.assertEqual(f.handle_fun_command("提醒我 明天8点 开会",
                          sender_role="other")["kind"], "refused")
         self.assertEqual(f.handle_fun_command("我的提醒",
                          sender_role="other")["kind"], "refused")
         with tempfile.TemporaryDirectory() as d:
             now = dt.datetime(2026, 12, 7, 9, 0, tzinfo=f.TZ)
-            r = f.add_reminder("明天8点 背单词", d, "owner", now)
+            r = f.add_reminder("明天8点 开会", d, "owner", now)
             self.assertEqual(r["kind"], "reminder_added")
-            self.assertEqual(r["text"], "背单词")
+            self.assertEqual(r["text"], "开会")
             # 未到点：due 里没有；列表里有
             self.assertEqual(f.due_reminders(d, now), {"due_now": [], "due_dnd": []})
             self.assertEqual(len(f.list_reminders(d)), 1)
@@ -1657,7 +1656,7 @@ class TestBatch5Reminders(unittest.TestCase):
             later = dt.datetime(2026, 12, 8, 8, 0, tzinfo=f.TZ)
             due = f.due_reminders(d, later)
             self.assertEqual(len(due["due_now"]), 1)
-            self.assertEqual(due["due_now"][0]["text"], "背单词")
+            self.assertEqual(due["due_now"][0]["text"], "开会")
             # 没标记已发送前，下次还会再返回（发送失败可重试）
             self.assertEqual(len(f.due_reminders(d, later)["due_now"]), 1)
             self.assertEqual(f.mark_reminders_sent([due["due_now"][0]["id"]], d), 1)

@@ -72,63 +72,18 @@ MEDIA_FAILURE_REPLIES = {
     "unsupported_format": "这个格式我打不开，换个常见格式发我。",
     "video_unreadable": "视频收到了，但我看不了画面，你用文字跟我说一下里面是什么。",
 }
-HUMAN_CHAT = True
-HUMAN_CHAT_STYLE = {
-    "short_sentences_first": True,
-    "conclusion_first": True,
-    # max_bubbles 是期望值：短回复 ≤3 条；长内容为保内容不丢可超 3 条
-    # （D-04：旧代码把溢出部分并进第 3 条，会造出一条巨型消息）。
-    "max_bubbles": 3,
-    # 每条气泡上限（字符数），超了按句切、句内硬切；上游 ilink.py
-    # 取回文本里没找到发送文本长度上限，这个 300 是我方自定保守值。
-    "max_bubble_chars": 300,
-    "banned_phrases": [
-        "作为AI", "作为 AI", "作为一个AI", "作为一个 AI", "作为人工智能",
-        "作为语言模型", "我是一个AI", "我是AI助手", "我是 AI 助手",
-        "As an AI", "In summary",
-        "很高兴为您服务", "很高兴为你服务", "请问有什么可以帮您",
-        "请问还有什么可以帮您", "希望对你有帮助", "如果还有其他问题",
-        "以下是", "首先", "其次", "最后", "总的来说", "综上所述", "in summary",
-    ],
-    "keep_emotion_continuous": True,
-    "allow_long_sentence_for_technical": True,
-    # 2026-12-07 用户要求：平时聊天也要自己用梗。不是只在被问
-    # “查梗”时才解释，而是日常回复里自然地带梗、接梗，像真人
-    # 聊天一样。规则：只用查过/确定意思的梗，不编梗、不硬塞；
-    # 一个回复最多一个梗，严肃/正式/伤心话题不用梗；梗要贴合
-    # 对方那句话的语境，不能为了用梗而用梗。
-    "use_memes_in_daily_chat": True,
-    "max_memes_per_reply": 1,
-    "no_meme_topics": ["严肃", "正式", "伤心", "道歉", "报错", "生病"],
-}
-IDENTITY_ANSWER = "对，我是 Muse，你微信里的助手。"
-# 直接问“是不是 AI”时诚实承认（D-20）。“看不出来是 AI”指平时说话
-# 像人，不指被直接问到时撒谎；被问到就按这句答，不要编一个假身份。
-IDENTITY_QUESTION_WORDS = [
-    "是不是AI", "是不是 AI", "你是AI吗", "你是 AI 吗", "你是真人吗",
-    "你是机器人吗", "你是机器人", "你是人还是AI", "你是人还是 AI",
-    "你是Muse吗", "你是 Muse 吗",
-]
-# 收到语音/视频后没有文字可回时用的现成诚实回复（D-19）。
-# 语音只收 .silk 文件，不转文字；视频只收文件，看不了画面。
+# Message splitting (technical only): each bubble is at most
+# MAX_BUBBLE_CHARS characters. No style rules and no identity
+# answer are shipped here; the calling agent decides wording and
+# identity itself.
+MAX_BUBBLE_CHARS = 300
+# Ready-made honest replies for inbound voice/video (technical):
+# voice arrives as a .silk file only (no transcript); video arrives
+# as a file whose picture cannot be viewed.
 VOICE_RECEIVED_REPLY = "收到一条语音，不过我听不了语音内容，你打字跟我说吧。"
 VIDEO_RECEIVED_REPLY = MEDIA_FAILURE_REPLIES["video_unreadable"]
-# 限流时最多回一次的提示（D-13），不要每条超限消息都回。
+# Rate-limit notice, sent at most once per burst.
 RATE_LIMIT_REPLY = "你发得太快了，歇一分钟再发我。"
-
-
-def is_identity_question(text: str) -> bool:
-    """True if the USER's message asks whether the bot is AI/human.
-
-    Call this on the user's incoming text BEFORE generating a reply
-    (D-20): humanize_reply() only sees the generated reply, so it can
-    only catch the question when Muse's wording happens to echo it
-    (and B7-06 further gates that on reply length <= 12).
-    """
-    t = (text or "").strip()
-    if len(t) > 12:  # U4-04: long messages carry real requests, don't swallow them
-        return False
-    return any(w in t for w in IDENTITY_QUESTION_WORDS)
 
 
 def _split_sentences(text: str) -> list[str]:
@@ -164,7 +119,7 @@ def _split_with_code_blocks(text: str) -> list[str]:
     fences goes through the normal sentence splitter. An unclosed
     fence is closed at the end of the text (the sender's fence was
     already broken; returning it whole would be worse)."""
-    cap = HUMAN_CHAT_STYLE["max_bubble_chars"]
+    cap = MAX_BUBBLE_CHARS
     out: list[str] = []
     pos = 0
     for m in re.finditer(r"```[^\n]*\n", text):
@@ -441,10 +396,8 @@ def sticker_ilink_args(path, to_user_id, context_token, key=None, data_dir=None)
 
 
 # --- 网络查梗 / 接梗 ---
-# 用户 2026-12-07 要求：加个网络信息检索功能，希望可以接别人的梗。
-# 诚实说明：桥本身没有联网搜索接口，不能自己上网查。
-# 真正的查梗是 Muse worker 做的：worker 收到查梗请求后，用
-# browser.search 上网查这个梗的意思、出处、最新用法，再回给你。
+# 桥本身没有联网搜索接口，不能自己上网查。查梗请求由调用方
+# (worker) 联网查这个梗的意思、出处、最新用法再回复。
 # 桥这边只做三件事：认出这是在查梗、把梗词抽出来、交给 worker，
 # 绝不自己编一个梗的意思。
 # 用法（微信里发）：
@@ -571,7 +524,7 @@ def handle_fun_command(text, sender_id="", data_dir=None, sender_role="other"):
     讲个冷笑话 / 夸夸我 / 早安 / 晚安.
     Lookup (worker must fetch, bridge never invents): 天气 X / 查词 X /
     翻译 X -> {"kind": "lookup", "type": "weather|word|translate", ...}.
-    Owner-only (第 3 批起): 学习打卡 -- 非主人一律 REFUSAL，绝不把
+    Owner-only (第 3 批起): 打卡 -- 非主人一律 REFUSAL，绝不把
     主人的打卡记录露给别人。
     """
     t = (text or "").strip()
@@ -596,7 +549,7 @@ def handle_fun_command(text, sender_id="", data_dir=None, sender_role="other"):
     if t in ("晚安",):
         return {"kind": "greeting", "result": "晚安，早点睡，明天见。"}
     if t.startswith("天气"):
-        city = t[len("天气"):].strip(" ：:，,") or "南宁"
+        city = t[len("天气"):].strip(" ：:，,") or "北京"
         return {"kind": "lookup", "type": "weather", "city": city}
     if t.startswith("查词") or t.startswith("查单词"):
         word = re.sub(r"^查(单词|词)\s*", "", t).strip()
@@ -643,8 +596,8 @@ def handle_fun_command(text, sender_id="", data_dir=None, sender_role="other"):
                 "answer": correct if ans != correct else correct}
     if t in ("健康小贴士", "健康贴士", "养生小贴士"):
         return {"kind": "health_tip", "result": health_tip()}
-    # --- 持续开发第 3 批：学习打卡 / 每日单词 / 历史上的今天 / 新闻 ---
-    if t in ("学习打卡", "打卡"):
+    # --- 持续开发第 3 批：打卡 / 每日单词 / 历史上的今天 / 新闻 ---
+    if t == "打卡":
         if sender_role != "owner":
             return {"kind": "refused", "text": REFUSAL}
         streak, already = record_study_checkin(data_dir)
@@ -670,7 +623,7 @@ def handle_fun_command(text, sender_id="", data_dir=None, sender_role="other"):
         return {"kind": "birthdays_today",
                 "names": birthdays_today(data_dir)}
     if t.startswith("穿衣") or t.startswith("今天穿什么"):
-        city = t.replace("穿衣", "").replace("今天穿什么", "").strip(" ：:，,") or "南宁"
+        city = t.replace("穿衣", "").replace("今天穿什么", "").strip(" ：:，,") or "北京"
         return {"kind": "lookup", "type": "weather_clothing", "city": city}
     # --- 持续开发第 5 批：待办提醒（落盘方案，见下节） ---
     if t.startswith("提醒我") or t in ("我的提醒", "提醒列表", "提醒清单"):
@@ -687,7 +640,7 @@ def handle_fun_command(text, sender_id="", data_dir=None, sender_role="other"):
             return {"kind": "refused", "text": REFUSAL}
         query = t[len("取消提醒"):].strip(" ：:，,")
         if not query:
-            return {"kind": "help", "text": "取消提醒用法：发“取消提醒 背单词”，或“取消提醒 1”（按列表里的序号）。"}
+            return {"kind": "help", "text": "取消提醒用法：发“取消提醒 开会”，或“取消提醒 1”（按列表里的序号）。"}
         return cancel_reminder(query, data_dir)
     # --- 持续开发第 7 批：猜数字 / 真心话 / 抛硬币 / 穿搭颜色 ---
     if t in ("猜数字", "猜个数") or re.match(r"^猜数字\s*\d+$", t):
@@ -868,8 +821,8 @@ def health_tip(today=None):
     return rng.choice(HEALTH_TIPS)
 
 
-# --- 持续开发第 3 批：学习打卡 / 每日单词 / 历史上的今天 / 新闻 ---
-# 学习打卡是唯一碰主人资料的新功能：打卡日期只记在 data 目录的
+# --- 持续开发第 3 批：打卡 / 每日单词 / 历史上的今天 / 新闻 ---
+# 打卡是唯一碰主人资料的新功能：打卡日期只记在 data 目录的
 # study_checkins.json 里，仅主人可写、仅主人可问；非主人问到就
 # REFUSAL，不透露有没有打卡、打了几天。每日单词是本地小词库，
 # 每天固定一个词；历史上的今天、新闻摘要交给 worker 联网查，
@@ -923,7 +876,7 @@ DAILY_WORDS = [
 def daily_word(today=None):
     """每天固定一个单词（按日期定），返回 (单词, 中文意思, 例句)。
     第 6 批后词库 40 个 CET-4 常见词轮换，学完一轮约 40 天才重复 --
-    仍不是 CET-4 全量词库，别当成背单词的主力工具。"""
+    仍不是 CET-4 全量词库，别当成开会的主力工具。"""
     day = (today or datetime.now(TZ)).strftime("%Y-%m-%d")
     rng = _seeded_random(f"daily-word|{day}")
     return rng.choice(DAILY_WORDS)
@@ -1060,11 +1013,11 @@ REMINDER_FILE_NAME = "reminders.json"
 REMINDER_MAX_ACTIVE = 20
 REMINDER_MAX_TEXT_CHARS = 200
 REMINDER_MAX_DAYS_AHEAD = 30
-REMINDER_HELP = ("提醒用法：发“提醒我 明天8点 背单词”或“提醒我 30分钟后 "
+REMINDER_HELP = ("提醒用法：发“提醒我 明天8点 开会”或“提醒我 30分钟后 "
                  "喝水”。只认“今天/明天/后天 + 几点”、日期+时间、"
                  "几分钟/几小时后这几种写法。提醒存在本地，到点时由"
                  "轮询检查后推送；23:00-07:00 只攒进早上 07:30 摘要，"
-                 "不半夜推你。查列表发“我的提醒”，取消发“取消提醒 背单词”。")
+                 "不半夜推你。查列表发“我的提醒”，取消发“取消提醒 开会”。")
 
 
 def _reminders_path(data_dir=None):
@@ -1434,40 +1387,27 @@ def water_reminder():
 
 
 FUN_HELP = ("好玩实用的：掷骰子 / 帮我选 火锅 烧烤 / 今天吃什么 / "
-            "今日运势 / 讲个冷笑话 / 夸夸我 / 天气 南宁 / 查词 crush / "
+            "今日运势 / 讲个冷笑话 / 夸夸我 / 天气 北京 / 查词 crush / "
             "翻译 hello / 查梗 哈基米 / 发表情 开心 / "
             "倒计时 2026-12-25 / 每日一句 / 石头剪刀布 石头 / "
             "成语接龙 一心一意 / 猜谜 / 健康小贴士 / "
-            "学习打卡 / 每日单词 / 历史上的今天 / 新闻 / "
+            "打卡 / 每日单词 / 历史上的今天 / 新闻 / "
             "推荐歌 / 生日提醒 / 穿衣 / "
-            "提醒我 明天8点 背单词 / 我的提醒 / 取消提醒 背单词 / "
+            "提醒我 明天8点 开会 / 我的提醒 / 取消提醒 开会 / "
             "猜数字 / 真心话 / 抛硬币 / 今日穿搭颜色 / "
             "倒数日 / 番茄钟 / 喝水提醒")
 
 
 def humanize_reply(text: str) -> list[str]:
-    """Split a reply into human-like bubbles without dropping content.
+    """Split a reply into bubbles without dropping content.
 
-    Returns [] for empty input (D-03): the old code returned ["收到"],
-    which would send a fake acknowledgement when reply generation
-    actually failed. An empty list means "send nothing, log the failure".
-    Long content may exceed max_bubbles (D-04): content is preserved,
-    bubbles are capped at max_bubble_chars instead of being merged
-    into one giant third bubble.
+    Returns [] for empty input: an empty list means "send nothing, log
+    the failure" instead of sending a fake acknowledgement. Content is
+    preserved; bubbles are capped at MAX_BUBBLE_CHARS instead of being
+    merged into one giant bubble.
     """
-    if not HUMAN_CHAT:
-        return [text] if (text or "").strip() else []
     if not (text or "").strip():
         return []
-    # B7-06: the old substring check replaced the WHOLE reply with the
-    # identity line whenever "是不是AI"/"你是AI" appeared anywhere --
-    # e.g. a long answer to "你是不是AI做的PPT?" lost all its content.
-    # Only a short message that IS an identity question gets the
-    # identity answer; anything longer falls through to normal splitting.
-    _t = (text or "").strip()
-    if len(_t) <= 12 and ("是不是AI" in _t or "是不是 AI" in _t
-                          or "你是AI" in _t or "你是 AI" in _t):
-        return [IDENTITY_ANSWER]
     if "```" in text:
         # D-25 (fixed this round): a fenced code block used to be
         # returned whole, so a long block became one oversized bubble.
@@ -1479,25 +1419,13 @@ def humanize_reply(text: str) -> list[str]:
     sentences: list[str] = []
     for line in text.split("\n"):
         sentences.extend(_split_sentences(line))
-    cleaned = []
-    for p in sentences:
-        for b in HUMAN_CHAT_STYLE["banned_phrases"]:
-            if p.startswith(b):
-                p = p[len(b):].lstrip("，,：:、 ")
-        # D-02: stripping a whole sentence ("希望对你有帮助。") used to
-        # leave its orphan "。" behind, producing "条件。。明天继续".
-        if p and all(ch in "。！？.!?，,：:、；… " for ch in p):
-            p = ""
-        if p:
-            cleaned.append(p)
+    # Drop parts that are only punctuation; keep every other sentence
+    # verbatim -- no wording is removed or rewritten here.
+    cleaned = [p for p in sentences
+               if p and not all(ch in "。！？.!?，,：:、；… " for ch in p)]
     if not cleaned:
         return []
     # Greedy-merge short sentences so a reply is not one bubble per clause.
-    # (D-02 residual: a banned phrase in the MIDDLE of a sentence still
-    # survives -- removing mid-sentence words would break grammar.
-    # Sentence splitting moves most of them to a part start, where the
-    # strip above catches them, e.g. "……。希望对你有帮助。" becomes its
-    # own sentence and is dropped.)
     merged = []
     for p in cleaned:
         if merged and len(merged[-1]) + len(p) < 60:
@@ -1507,7 +1435,7 @@ def humanize_reply(text: str) -> list[str]:
             merged[-1] += sep + p
         else:
             merged.append(p)
-    cap = HUMAN_CHAT_STYLE["max_bubble_chars"]
+    cap = MAX_BUBBLE_CHARS
     parts: list[str] = []
     for p in merged:
         parts.extend(_split_long_part(p, cap))
@@ -1515,13 +1443,13 @@ def humanize_reply(text: str) -> list[str]:
 
 
 QUICK_COMMANDS = {
-    "学习通进度": "未接通：先在主聊天直接问我，微信里这条指令还没接好",
-    "东南亚": "未接通：先在主聊天直接问我，微信里这条指令还没接好",
-    "查作业": "未接通：先在主聊天直接问我，微信里这条指令还没接好",
-    "考试倒计时": "未接通：先在主聊天直接问我，微信里这条指令还没接好",
+    "查进度": "未接通：先在主聊天直接问我，微信里这条指令还没接好",
+    "查资料": "未接通：先在主聊天直接问我，微信里这条指令还没接好",
+    "查任务": "未接通：先在主聊天直接问我，微信里这条指令还没接好",
+    "查状态": "未接通：先在主聊天直接问我，微信里这条指令还没接好",
     "今日待办": "读 data/todo_today.txt（文件须由主聊天维护，带日期；过期不返回）",
     "天气": "未接通：先在主聊天直接问我；指令不支持带参数，写了城市名也没用",
-    "提醒我": "已接通（第 5 批）：提醒我 明天8点 背单词；仅主人；落盘 data/reminders.json，轮询到点推送，DND 攒进 07:30 摘要",
+    "提醒我": "已接通（第 5 批）：提醒我 明天8点 开会；仅主人；落盘 data/reminders.json，轮询到点推送，DND 攒进 07:30 摘要",
     "状态": "未接通：先在主聊天直接问我",
     "帮助": "列出所有快捷指令",
     "订阅": "未接通：features 侧未接通；走上游 ilink.py subscribe，仅主人可用",
@@ -1765,7 +1693,7 @@ def _resolve_data_dir(data_dir=None) -> str:
 def handle_quick_command(text, data_dir=None, sender_role="other"):
     """Quick commands. Default role is other (fail closed).
     C-06: the old code only matched the whole message exactly, so
-    '天气 南宁' / '提醒我 明天8点 背单词' / '帮我订阅' fell through
+    '天气 北京' / '提醒我 明天8点 开会' / '帮我订阅' fell through
     to None (plain chat) for everyone -- including non-owners, whose
     privileged request then reached the LLM instead of the role gate.
     Dispatch on the FIRST whitespace-separated token instead; the

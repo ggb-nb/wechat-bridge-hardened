@@ -176,7 +176,7 @@ FORMAT_VERSION = 1
 
 # Single source of truth for privileged commands (R5-V19/M09).
 PRIVILEGED_COMMANDS = {
-    "学习通进度", "查作业", "考试倒计时", "东南亚",
+    "查进度", "查任务", "查状态", "查资料",
     "今日待办", "状态", "提醒我", "天气",
     "订阅", "取消订阅", "安装更新", "暂时别了",
 }
@@ -221,7 +221,7 @@ APPROVAL_PENDING = "这个要他本人在主聊天里同意才行，我已经帮
 # C-10: the first list missed English and paraphrases entirely
 # ("what's his phone number", "他家在哪", "他叫什么" all passed).
 OWNER_DATA_KEYWORDS = [
-    "学习通", "课表", "课程", "成绩", "分数", "作业", "考试", "待办",
+    "课程平台", "课表", "课程", "成绩", "分数", "作业", "考试", "待办",
     "电话", "手机", "邮箱", "学号", "身份证", "地址", "住址", "家庭",
     "日程", "行程", "文件", "照片", "聊天记录",
     # C-10 additions: paraphrase / place / identity / school
@@ -339,7 +339,7 @@ def canonical_command(text):
     s = _re.sub(r"^[\s\W]+|[\s\W]+$", "", s)
     first = s.split()[0] if s.split() else s
     for cmd in ("订阅", "取消订阅", "安装更新", "退订", "更新提醒", "天气", "提醒我",
-                "状态", "东南亚", "今日待办", "学习通进度", "查作业", "考试倒计时", "帮助"):
+                "状态", "查资料", "今日待办", "查进度", "查任务", "查状态", "帮助"):
         if first.startswith(cmd) or cmd in first:
             return cmd
     return first[:100]
@@ -348,7 +348,7 @@ def canonical_command(text):
 def _is_privileged_phrase(text: str) -> bool:
     """C-06: exact-match only was bypassable. A non-owner message is
     privileged if its first whitespace-separated token is a privileged
-    command ("天气 南宁", "提醒我 明天8点…"), or if it contains a
+    command ("天气 北京", "提醒我 明天8点…"), or if it contains a
     privileged phrase anywhere ("帮我订阅", "订阅一下").
     Deliberately NOT bare CONFIRM_WORDS: B7-05 established that a bare
     "好"/"是"/"可以" is ordinary chat for a non-owner, and blocking it
@@ -371,7 +371,7 @@ def handle_for_role(text: str, sender_role: str) -> tuple[str | None, bool]:
     """Returns (reply_or_None, needs_owner_approval).
 
     D-09: the two refusal kinds used to share one True. An exact
-    privileged command ("学习通进度", "订阅"...) is a permission
+    privileged command ("查进度", "订阅"...) is a permission
     request: record it for the owner to approve. A natural-language
     privacy QUESTION ("他电话多少") is not something the owner
     approves -- it is just refused, no approval record. Recording
