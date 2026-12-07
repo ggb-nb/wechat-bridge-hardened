@@ -1,0 +1,13 @@
+# Runtime data and credentials — never commit.
+data/
+session.json
+session.json.enc
+*.key
+*.pem
+*.enc
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.log
+.DS_Store
